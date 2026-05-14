@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>概率论大作业</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #fff;
+            color: #333;
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            padding: 60px 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 860px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .input-group {
+            width: 100%;
+            max-width: 600px;
+            margin-bottom: 20px;
+        }
+
+        .input-group label {
+            display: block;
+            font-size: 15px;
+            font-weight: 500;
+            color: #555;
+            margin-bottom: 8px;
+        }
+
+        .input-group input {
+            width: 100%;
+            padding: 14px 18px;
+            font-size: 16px;
+            border: 1px solid #d0d0d0;
+            border-radius: 10px;
+            outline: none;
+            background: #fff;
+            color: #333;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .input-group input:focus {
+            border-color: #888;
+            box-shadow: 0 0 0 3px rgba(136,136,136,0.15);
+        }
+
+        .input-group input::placeholder {
+            color: #aaa;
+        }
+
+        .chart-wrapper {
+            width: 100%;
+            max-width: 750px;
+            margin-top: 40px;
+            padding: 24px;
+            border: 1px solid #e8e8e8;
+            border-radius: 12px;
+            background: #fafafa;
+        }
+
+        .chart-wrapper.hidden {
+            display: none;
+        }
+
+        .chart-wrapper h3 {
+            font-size: 17px;
+            font-weight: 500;
+            color: #555;
+            margin-bottom: 16px;
+            text-align: center;
+        }
+
+        canvas {
+            max-height: 400px;
+        }
+
+        .action-btn {
+            padding: 12px 40px;
+            font-size: 16px;
+            border: 1px solid #d0d0d0;
+            border-radius: 10px;
+            background: #fff;
+            color: #333;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s;
+        }
+
+        .action-btn:hover {
+            background: #f5f5f5;
+            border-color: #aaa;
+        }
+
+        .btn-group {
+            display: flex;
+            justify-content: center;
+            gap: 16px;
+        }
+
+        .range-hint {
+            font-size: 13px;
+            color: #999;
+            margin-top: 6px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- 网站输入框 -->
+        <div class="input-group">
+            <label for="urlInput">爬虫目标</label>
+            <input id="urlInput" type="text" placeholder="请输入您想要爬取的网站" />
+        </div>
+
+        <!-- 区间输入框 -->
+        <div class="input-group">
+            <label for="rangeInput">分析区间</label>
+            <input id="rangeInput" type="text" placeholder="请输入您想要的区间，0-x" />
+            <p class="range-hint" id="rangeHint">个位数区间仅统计 0-9，十位数区间仅统计 0-99，百位数区间仅统计 0-999</p>
+        </div>
+
+        <!-- 爬取 + 清除 + 重置按钮 -->
+        <div class="input-group btn-group">
+            <button id="crawlBtn" class="action-btn">爬取</button>
+            <button id="clearUrlBtn" class="action-btn">清除</button>
+            <button id="resetBtn" class="action-btn">重置</button>
+        </div>
+
+        <!-- 柱状图区域 -->
+        <div class="chart-wrapper" id="chartWrapper">
+            <h3>爬取结果分布</h3>
+            <canvas id="barChart"></canvas>
+        </div>
+    </div>
+
+    <script>
+        function writeJson(data) {
+            return fetch('./save_c.json', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data, null, 4)
+            });
+        }
+
+        function loadData() {
+            // 读取 save_c.json 中的数据
+            fetch('./save_c.json')
+                .then(res => res.json())
+                .then(data => {
+                    const number = data.number || {};
+                    const cheek = data.cheek;
+                    const range = data.range;
+                    const chartWrapper = document.getElementById('chartWrapper');
+
+                    // 检测 cheek，如果为 false 或 0 则弹出警告
+                    if (cheek === false || cheek === 0) {
+                        alert("该网页不存在");
+                    }
+
+                    // 更新区间输入框的提示
+                    const rangeInput = document.getElementById('rangeInput');
+                    rangeInput.placeholder = '请输入您想要的区间，0-' + (range ?? 'x');
+
+                    // 如果 number 为空对象，隐藏图表
+                    if (!number || Object.keys(number).length === 0) {
+                        chartWrapper.classList.add('hidden');
+                        return;
+                    }
+
+                    // 否则绘制柱状图
+                    chartWrapper.classList.remove('hidden');
+
+                    const labels = Object.keys(number).map(k => k.replace('number', ''));
+                    const values = Object.values(number).map(v => Number(v) || 0);
+
+                    // 销毁旧图表（如有）
+                    const chartCanvas = document.getElementById('barChart');
+                    if (chartCanvas._chartInstance) {
+                        chartCanvas._chartInstance.destroy();
+                    }
+
+                    chartCanvas._chartInstance = new Chart(chartCanvas, {
+                        type: 'bar',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: '出现次数',
+                                data: values,
+                                backgroundColor: 'rgba(100, 100, 100, 0.6)',
+                                borderColor: 'rgba(80, 80, 80, 1)',
+                                borderWidth: 1,
+                                borderRadius: 4,
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: {
+                                    display: false
+                                }
+                            },
+                            scales: {
+                                y: {
+                                    beginAtZero: true,
+                                    grid: {
+                                        color: 'rgba(0,0,0,0.06)'
+                                    }
+                                },
+                                x: {
+                                    grid: {
+                                        display: false
+                                    }
+                                }
+                            }
+                        }
+                    });
+                })
+                .catch(err => {
+                    console.error('读取 save_c.json 失败:', err);
+                    // 如果文件读取失败，也隐藏图表
+                    document.getElementById('chartWrapper').classList.add('hidden');
+                });
+        }
+
+        // 爬取按钮：将 URL 和 range 写入 JSON，设置 trigger=1
+        document.getElementById('crawlBtn').addEventListener('click', function() {
+            const url = document.getElementById('urlInput').value.trim();
+            const rangeText = document.getElementById('rangeInput').value.trim();
+            const range = parseInt(rangeText) || 10;
+
+            if (!url) {
+                alert('请先输入要爬取的网站');
+                return;
+            }
+
+            fetch('./save_c.json')
+                .then(res => res.json())
+                .then(data => {
+                    data.path = { "url0": url };
+                    data.range = range;
+                    data.trigger = 1;
+
+                    return writeJson(data);
+                })
+                .then(() => {
+                    console.log('[爬取] 已写入 URL 和 range，trigger=1');
+                    // 轮询等待爬取完成（trigger 变回 0）
+                    const poll = setInterval(() => {
+                        fetch('./save_c.json')
+                            .then(r => r.json())
+                            .then(d => {
+                                if (d.trigger === 0) {
+                                    clearInterval(poll);
+                                    loadData();
+                                }
+                            });
+                    }, 1000);
+                })
+                .catch(err => {
+                    console.error('写入失败:', err);
+                    alert('操作失败，请用本地服务器运行此页面（如 python -m http.server）');
+                });
+        });
+
+        // 清除按钮：清空网址输入框，不改变其他任何内容
+        document.getElementById('clearUrlBtn').addEventListener('click', function() {
+            document.getElementById('urlInput').value = '';
+        });
+
+        // 重置按钮：将 clear 改为 1
+        document.getElementById('resetBtn').addEventListener('click', function() {
+            fetch('./save_c.json')
+                .then(res => res.json())
+                .then(data => {
+                    data.clear = 1;
+                    return writeJson(data);
+                })
+                .then(() => {
+                    console.log('[重置] clear 已设置为 1');
+                    setTimeout(loadData, 1000);
+                })
+                .catch(err => {
+                    console.error('写入失败，请使用本地服务器运行:', err);
+                    alert('重置失败，请用本地服务器运行此页面（如 python -m http.server）');
+                });
+        });
+
+        // 初始加载
+        loadData();
+    </script>
+</body>
+</html>
